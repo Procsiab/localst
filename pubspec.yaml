@@ -1,0 +1,15 @@
+name: localst
+description: Local Android setup for Cast devices using the Eureka HTTP endpoints.
+publish_to: none
+version: 1.7.0+10
+environment:
+  sdk: ">=3.10.0 <4.0.0"
+  flutter: ">=3.38.0"
+dependencies:
+  flutter:
+    sdk: flutter
+dev_dependencies:
+  flutter_test:
+    sdk: flutter
+flutter:
+  uses-material-design: true

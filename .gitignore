@@ -1,0 +1,15 @@
+dev/*
+.dart_tool/
+.flutter-plugins*
+build/
+android/.gradle/
+android/local.properties
+android/gradlew
+android/gradlew.bat
+android/gradle/wrapper/gradle-wrapper.jar
+android/app/src/main/java/io/flutter/plugins/GeneratedPluginRegistrant.java
+*.jks
+*.keystore
+*.iml
+.idea/
+localst-build-*.log
