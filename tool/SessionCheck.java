@@ -228,7 +228,11 @@ public class SessionCheck {
         joinCase(session, command, "listed", 4, 1000, 2000, 4000, 500);
         joinCase(session, command, "accepted", 2, 1000);
         session.request("set_eureka_info", "{\"name\":\"caffè\"}");
-        session.request("assistant/set_night_mode_params", "{\"enabled\":true}");
+        session.request("assistant/set_night_mode_params",
+                "{\"enabled\":true,\"do_not_disturb\":true,\"led_brightness\":0,\"volume\":0,"
+                + "\"demo_to_user\":false,\"windows\":[{\"length_hours\":8,"
+                + "\"days\":[0,1,2,3,4,5,6],\"start_hour\":22}]}");
+        session.request("assistant/set_night_mode_params", "{\"enabled\":false}");
         session.request("configured_networks", null);
         session.request("forget_wifi", "{\"wpa_id\":5}");
         session.request("reboot", "{\"params\":\"now\"}");

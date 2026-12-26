@@ -144,16 +144,49 @@ class SaveReport {
   const SaveReport(this.attempts, this.newlyListed);
 }
 
+class NightSchedule {
+  const NightSchedule({this.start = 20, this.end = 8});
+  final int start, end;
+  static const _days = [0, 1, 2, 3, 4, 5, 6];
+
+  int get hours => (end - start) % 24;
+  bool get overnight => end < start;
+  bool get valid => start >= 0 && start < 24 && end >= 0 && end < 24 && start != end;
+
+  // Only prefill a schedule the editor can represent exactly.
+  static NightSchedule? fromInfo(Json info) {
+    final params = info['night_mode_params'];
+    if (params is! Map) return null;
+    final windows = params['windows'];
+    if (windows is! List || windows.length != 1) return null;
+    final window = windows.single;
+    if (window is! Map) return null;
+    final days = window['days'];
+    if (days is! List || days.length != 7 || !_days.every(days.contains)) return null;
+    final start = window['start_hour'];
+    final length = window['length_hours'];
+    if (start is! num || start < 0 || start >= 24 || start % 1 != 0 ||
+        length is! num || length < 1 || length >= 24 || length % 1 != 0) {
+      return null;
+    }
+    return NightSchedule(start: start.toInt(), end: (start + length).toInt() % 24);
+  }
+
+  Json command() {
+    if (!valid) throw const FormatException('Choose two different hours from 00 to 23.');
+    return {
+      'enabled': true, 'do_not_disturb': true, 'led_brightness': 0,
+      'volume': 0, 'demo_to_user': false,
+      'windows': [
+        {'length_hours': hours, 'days': _days, 'start_hour': start}
+      ],
+    };
+  }
+}
+
 class CastApi {
   static const _channel = MethodChannel('org.localcast/setup');
   static const scanTime = Duration(seconds: 20);
-  static const nightPreset = {
-    'enabled': true, 'do_not_disturb': true, 'led_brightness': 0,
-    'volume': 0, 'demo_to_user': false,
-    'windows': [
-      {'length_hours': 12, 'days': [0, 1, 2, 3, 4, 5, 6], 'start_hour': 20}
-    ],
-  };
 
   Future<void> wifiSettings() => _channel.invokeMethod<void>('wifiSettings');
   Future<void> close() => _channel.invokeMethod<void>('close');
@@ -353,9 +386,9 @@ class CastApi {
     });
   }
 
-  Future<void> night(bool enable) async {
+  Future<void> night(bool enable, {NightSchedule schedule = const NightSchedule()}) async {
     await _request('assistant/set_night_mode_params',
-        enable ? nightPreset : {'enabled': false});
+        enable ? schedule.command() : {'enabled': false});
   }
 }
 

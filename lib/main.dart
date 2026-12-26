@@ -68,7 +68,7 @@ class _LocalstState extends State<Localst> with WidgetsBindingObserver {
   );
 }
 
-enum Screen { address, device, networks, password, outcome, settings, saved, info, bluetooth }
+enum Screen { address, device, networks, password, outcome, settings, saved, info, bluetooth, night }
 
 class Setup extends StatefulWidget {
   const Setup({super.key});
@@ -88,6 +88,8 @@ class _SetupState extends State<Setup> with WidgetsBindingObserver {
   final pairingToken = TextEditingController();
   final name = TextEditingController();
   RegionDraft? regionDraft;
+  NightSchedule? _lastNight;
+  NightSchedule _night = const NightSchedule();
   final scroll = ScrollController();
   Screen screen = Screen.address;
   Device? device;
@@ -148,7 +150,9 @@ class _SetupState extends State<Setup> with WidgetsBindingObserver {
       pairingNeedsToken = false;
       paired = null;
     }
-    if (next != Screen.settings && next != Screen.bluetooth) checkedModel = null;
+    if (next != Screen.settings && next != Screen.bluetooth && next != Screen.night) {
+      checkedModel = null;
+    }
     if (next != Screen.password) {
       password.clear();
       reveal = false;
@@ -190,6 +194,8 @@ class _SetupState extends State<Setup> with WidgetsBindingObserver {
   void resetSession() {
     device = null;
     regionDraft = null;
+    _lastNight = null;
+    _night = const NightSchedule();
     selected = null;
     networks = [];
     saved = [];
@@ -215,6 +221,7 @@ class _SetupState extends State<Setup> with WidgetsBindingObserver {
       case Screen.device:
       case Screen.outcome: disconnect();
       case Screen.password: show(Screen.networks);
+      case Screen.night:
       case Screen.bluetooth: show(Screen.settings);
       default: show(Screen.device);
     }
@@ -369,6 +376,60 @@ class _SetupState extends State<Setup> with WidgetsBindingObserver {
   }
 
   Device get settingsDevice => checkedModel ?? device!;
+
+  void _openNight() {
+    if (!settingsDevice.isHomeMini) return;
+    _night = _lastNight ?? NightSchedule.fromInfo(device!.info) ?? const NightSchedule();
+    show(Screen.night);
+  }
+
+  void _applyNight(bool enable) {
+    if (!settingsDevice.isHomeMini) return;
+    final schedule = _night;
+    applySetting(() async {
+      await api.night(enable, schedule: schedule);
+      if (enable && mounted) _lastNight = schedule;
+    });
+  }
+
+  String _clock(int hour) => "${hour.toString().padLeft(2, '0')}:00";
+
+  Future<void> _pickHour({required bool start}) async {
+    final selectedHour = start ? _night.start : _night.end;
+    final hour = await showDialog<int>(
+      context: context,
+      builder: (dialog) => AlertDialog(
+        title: Text(start ? 'Start time' : 'End time'),
+        scrollable: true,
+        content: SizedBox(
+          width: 360,
+          child: Wrap(
+            alignment: WrapAlignment.center,
+            spacing: 6,
+            children: [
+              for (var h = 0; h < 24; h++)
+                ChoiceChip(
+                  label: Text(_clock(h)),
+                  selected: h == selectedHour,
+                  showCheckmark: false,
+                  onSelected: (_) => Navigator.pop(dialog, h),
+                ),
+            ],
+          ),
+        ),
+        actions: [
+          TextButton(onPressed: () => Navigator.pop(dialog), child: const Text('Cancel')),
+        ],
+      ),
+    );
+    if (!mounted || hour == null || screen != Screen.night) return;
+    setState(() {
+      notice = null;
+      _night = start
+          ? NightSchedule(start: hour, end: _night.end)
+          : NightSchedule(start: _night.start, end: hour);
+    });
+  }
 
   void checkModel() => run('Checking device model…', () async {
     final result = await api.checkModel(device!);
@@ -532,6 +593,7 @@ class _SetupState extends State<Setup> with WidgetsBindingObserver {
       Screen.password => passwordView(),
       Screen.outcome => outcomeView(),
       Screen.settings => settingsView(),
+      Screen.night => nightView(),
       Screen.bluetooth => bluetoothView(),
       Screen.saved => savedView(),
       Screen.info => infoView(),
@@ -647,6 +709,7 @@ class _SetupState extends State<Setup> with WidgetsBindingObserver {
           final result = await api.refresh(d);
           if (!mounted) return;
           device = result;
+          if (result.info.containsKey('night_mode_params')) _lastNight = null;
           name.text = result.name;
           show(Screen.info);
         });
@@ -760,6 +823,8 @@ class _SetupState extends State<Setup> with WidgetsBindingObserver {
           _openBluetooth)
     else if (settingsDevice.needsModelCheck)
       tile(Icons.info_outline_rounded, 'Check device model', 'Look for model-specific settings', checkModel),
+    if (settingsDevice.isHomeMini)
+      tile(Icons.nights_stay_outlined, 'Home Mini night mode', 'Schedule Do Not Disturb', _openNight),
     panel([
       heading('Name & privacy'),
       const SizedBox(height: 14),
@@ -780,17 +845,34 @@ class _SetupState extends State<Setup> with WidgetsBindingObserver {
             api.region(draft.locale, draft.country, draft.zone, draft.format)),
       ),
     ]),
-    if (settingsDevice.isHomeMini)
+  ];
+
+  List<Widget> nightView() {
+    final hours = _night.hours;
+    final duration = hours == 1 ? '1 hour' : '$hours hours';
+    return [
+      hero('HOME MINI NIGHT MODE', 'Do Not Disturb', Icons.nights_stay_outlined,
+          'Choose whole hours in the local time of ${device!.label}. The schedule repeats every day.'),
+      if (_lastNight == null && NightSchedule.fromInfo(device!.info) == null)
+        const Text('No single daily schedule was available. The editor starts with default times.'),
+      tile(Icons.schedule_rounded, 'Start time', _clock(_night.start),
+          () => _pickHour(start: true), end: Icons.edit_outlined),
+      tile(Icons.schedule_rounded, 'End time', _clock(_night.end),
+          () => _pickHour(start: false), end: Icons.edit_outlined),
+      if (_night.valid)
+        banner(_night.overnight ? '$duration daily · Ends the next day' : '$duration daily', false)
+      else
+        banner('Start and end times must be different.', true),
       panel([
-        heading('Home Mini night mode'),
-        const SizedBox(height: 10),
-        Text('Every day from 20:00 to 08:00. Do Not Disturb on, LED brightness and volume set to zero.',
+        Text('Applying replaces the previous night schedule and enables Do Not Disturb. '
+            'LED brightness and volume are set to zero during these hours.',
             style: TextStyle(color: colors.onSurfaceVariant, height: 1.5)),
         const SizedBox(height: 14),
-        primary('Apply night preset', Icons.nights_stay_outlined, () => applySetting(() => api.night(true))),
-        TextButton(onPressed: () => applySetting(() => api.night(false)), child: const Text('Disable night mode')),
+        primary('Apply schedule', Icons.check_rounded, _night.valid ? () => _applyNight(true) : null),
+        TextButton(onPressed: () => _applyNight(false), child: const Text('Disable night mode')),
       ]),
-  ];
+    ];
+  }
 
   List<Widget> bluetoothView() => [
     hero('BLUETOOTH PAIRING', device!.label, Icons.bluetooth_rounded,

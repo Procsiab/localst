@@ -130,6 +130,54 @@ void main() {
     expect(calls.map((c) => c.method), ['encrypt']);
   });
 
+  test('each pair of distinct hours encodes a daily window ending at the chosen hour', () {
+    for (var start = 0; start < 24; start++) {
+      for (var end = 0; end < 24; end++) {
+        final schedule = NightSchedule(start: start, end: end);
+        if (start == end) {
+          expect(schedule.command, throwsFormatException);
+          continue;
+        }
+        final window = (schedule.command()['windows'] as List).single as Map;
+        final length = window['length_hours'] as int;
+        expect(window['start_hour'], start);
+        expect(window['days'], [0, 1, 2, 3, 4, 5, 6]);
+        expect(length, inInclusiveRange(1, 23));
+        expect(start + length, end < start ? end + 24 : end);
+        expect(schedule.overnight, end < start);
+      }
+    }
+  });
+
+  test('invalid hours never send a command, and disable sends only enabled=false', () async {
+    for (final schedule in const [
+      NightSchedule(start: -1), NightSchedule(end: 24), NightSchedule(start: 8),
+    ]) {
+      await expectLater(api.night(true, schedule: schedule), throwsFormatException);
+    }
+    expect(calls, isEmpty);
+    await api.night(false);
+    expect(_stringArg(calls.single, 'operation'), 'assistant/set_night_mode_params');
+    expect(jsonDecode(_stringArg(calls.single, 'body')!), {'enabled': false});
+  });
+
+  test('prefill requires one daily window with exact, valid whole hours', () {
+    const daily = {
+      'days': [1, 2, 3, 4, 5, 6, 0], 'start_hour': 22.0, 'length_hours': 8.0,
+    };
+    NightSchedule? read(Object? windows) => NightSchedule.fromInfo({
+      'night_mode_params': {'windows': windows},
+    });
+    final schedule = read([daily])!;
+    expect(schedule.start, 22);
+    expect(schedule.end, 6);
+    expect(read(null), isNull);
+    expect(read([daily, daily]), isNull);
+    expect(read([{...daily, 'days': [0, 1, 2, 3, 4, 5, 5]}]), isNull);
+    expect(read([{...daily, 'start_hour': 22.5}]), isNull);
+    expect(read([{...daily, 'length_hours': 24}]), isNull);
+  });
+
   test('optional tools reproduce the examples and use returned network IDs', () async {
     await api.region('it', 'it', 'Europe/Rome', 2);
     await api.night(true);

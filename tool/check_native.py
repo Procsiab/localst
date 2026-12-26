@@ -55,7 +55,7 @@ script = [
     listing(status=404), connect, dropped, present, save(), # unknown baseline
     empty, connect, *([dropped, empty] * 3), dropped, present,  # last read resolves
     empty, connect, dropped, listing(b'bad JSON'), save(),  # unusable check
-    reply('set_eureka_info'), reply('assistant/set_night_mode_params'),
+    reply('set_eureka_info'), reply('assistant/set_night_mode_params'), reply('assistant/set_night_mode_params'),
     empty, reply('forget_wifi'), reply('reboot'),
     reply('reboot'), reply('reboot', 403), reply('reboot', 0),  # three independent reset cases
     reply(details, body=b'{"device_info":{"model_name":"Google Home Mini"}}'),
@@ -148,6 +148,7 @@ with tempfile.TemporaryDirectory() as directory:
         status_tokens = []
         management = []
         reboot_commands = []
+        night_commands = []
         for (method, path, tls, mime, body, token), name in zip(events, expected):
             assert path == '/setup/' + name and tls == 'TLSv1.2'
             reads = ('eureka_info', 'scan_results', 'configured_networks', details, paired, bt_status,
@@ -166,6 +167,8 @@ with tempfile.TemporaryDirectory() as directory:
                 obj = json.loads(body)
                 if name == 'reboot':
                     reboot_commands.append(obj)
+                if name == 'assistant/set_night_mode_params':
+                    night_commands.append(obj)
                 if name == 'set_eureka_info' and 'settings' in obj:
                     assert obj == {'settings': {'locale': 'it', 'country_code': 'IT',
                                                 'timezone': 'Europe/Rome', 'time_format': 2}}
@@ -180,6 +183,13 @@ with tempfile.TemporaryDirectory() as directory:
                 if name == 'connect_wifi':
                     assert obj['enc_passwd'] == (work / 'pkcs1.b64').read_text()
         assert reboot_commands == [{'params': 'now'}] + [{'params': 'fdr'}] * 3
+        assert night_commands == [
+            {'enabled': True, 'do_not_disturb': True, 'led_brightness': 0, 'volume': 0,
+             'demo_to_user': False, 'windows': [
+                 {'length_hours': 8, 'days': list(range(7)), 'start_hour': 22}]},
+            {'enabled': False},
+        ]
+        print('PASS: daily 22:00 to 06:00 night window and separate disable command.')
         assert status_tokens == [None, None, None, None, 'local-test']
         assert pairing == [(True, None), (False, None), (True, None), (True, None),
                            (True, None), (True, 'local-test'), (False, 'local-test')]

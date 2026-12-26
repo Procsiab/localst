@@ -139,9 +139,72 @@ void main() {
   void expectNightMode(bool visible) {
     final count = visible ? findsOneWidget : findsNothing;
     expect(find.text('Home Mini night mode'), count);
-    expect(find.text('Apply night preset'), count);
-    expect(find.text('Disable night mode'), count);
+    expect(find.text('Apply schedule'), findsNothing);
+    expect(find.text('Disable night mode'), findsNothing);
   }
+
+  Future<void> pickHour(WidgetTester tester, String field, String value) async {
+    await tap(tester, field);
+    final option = find.widgetWithText(ChoiceChip, value);
+    await tester.ensureVisible(option);
+    await tester.pumpAndSettle();
+    await tester.tap(option);
+    await tester.pumpAndSettle();
+  }
+
+  testWidgets('only Apply sends a new overnight schedule and Disable is independent', (tester) async {
+    await settings(tester);
+    await tap(tester, 'Home Mini night mode');
+    expect(find.text('20:00'), findsOneWidget);
+    expect(find.text('08:00'), findsOneWidget);
+    await tap(tester, 'Start time');
+    await tap(tester, 'Cancel');
+    expect(find.text('20:00'), findsOneWidget);
+    await pickHour(tester, 'Start time', '22:00');
+    await pickHour(tester, 'End time', '22:00');
+    expect(find.text('Start and end times must be different.'), findsOneWidget);
+    final apply = find.ancestor(
+      of: find.text('Apply schedule'),
+      matching: find.byWidgetPredicate((w) => w is FilledButton),
+    );
+    expect(tester.widget<FilledButton>(apply).onPressed, isNull);
+    expect(calls, hasLength(1));
+    await pickHour(tester, 'End time', '06:00');
+    expect(find.text('8 hours daily · Ends the next day'), findsOneWidget);
+    expect(calls, hasLength(1));
+    await tap(tester, 'Apply schedule');
+    expect(calls.map((c) => c.method), ['open', 'request']);
+    final args = calls.last.arguments as Map;
+    expect(args['operation'], 'assistant/set_night_mode_params');
+    expect(jsonDecode(args['body'] as String), {
+      'enabled': true, 'do_not_disturb': true, 'led_brightness': 0, 'volume': 0,
+      'demo_to_user': false,
+      'windows': [{'start_hour': 22, 'length_hours': 8, 'days': [0, 1, 2, 3, 4, 5, 6]}],
+    });
+    await tap(tester, 'Home Mini night mode');
+    expect(find.text('22:00'), findsOneWidget);
+    expect(find.text('06:00'), findsOneWidget);
+    await tap(tester, 'Disable night mode');
+    expect(calls, hasLength(3));
+    expect(jsonDecode((calls.last.arguments as Map)['body'] as String), {'enabled': false});
+  });
+
+  testWidgets('reported daily times are reused and Back discards edits', (tester) async {
+    info['night_mode_params'] = {
+      'windows': [{'start_hour': 9, 'length_hours': 3, 'days': [0, 1, 2, 3, 4, 5, 6]}],
+    };
+    await settings(tester);
+    await tap(tester, 'Home Mini night mode');
+    expect(find.text('09:00'), findsOneWidget);
+    expect(find.text('12:00'), findsOneWidget);
+    await pickHour(tester, 'End time', '10:00');
+    expect(find.text('1 hour daily'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    await tap(tester, 'Home Mini night mode');
+    expect(find.text('12:00'), findsOneWidget);
+    expect(calls, hasLength(1));
+  });
 
   testWidgets('a renamed Chromecast gets neither Home Mini section', (tester) async {
     info = {'name': 'Google Home Mini', 'model_name': 'Chromecast'};
@@ -309,6 +372,11 @@ void main() {
     expect(calls.last.arguments, {
       'operation': 'eureka_info?options=detail&params=device_info', 'body': null,
     });
+    await tap(tester, 'Home Mini night mode');
+    expect(find.text('Start time'), findsOneWidget);
+    await tester.tap(find.byTooltip('Back'));
+    await tester.pumpAndSettle();
+    expectNightMode(true);
     await tester.tap(find.byTooltip('Back'));
     await tester.pumpAndSettle();
     expect(find.text('Test encryption'), findsOneWidget);
